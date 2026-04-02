@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ff14crawler",
+    "crates/ff14-world-watch-cli",
+    "desktop/src-tauri",
+]

@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            label: windows-x64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            label: macos-arm64
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            label: linux-x64
+
+    name: build (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+          key: ${{ matrix.target }}
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libasound2-dev \
+            patchelf
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: bun install --frozen-lockfile
+
+      - name: Build Tauri app
+        working-directory: desktop
+        run: bun tauri build --target ${{ matrix.target }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ""
+
+      - name: Build CLI
+        run: cargo build --release --target ${{ matrix.target }} -p ff14-world-watch-cli
+
+      - name: Collect artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $bundle = "target/${{ matrix.target }}/release/bundle"
+          $out = "dist"
+          New-Item -ItemType Directory -Path $out -Force
+          # NSIS installer
+          Get-ChildItem "$bundle/nsis/*.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+            Copy-Item $_ "$out/FF14-World-Watch-${version}-${{ matrix.label }}-setup.exe"
+          }
+          # Portable zip (app exe + CLI)
+          $stage = "portable"
+          New-Item -ItemType Directory -Path $stage -Force
+          Copy-Item "target/${{ matrix.target }}/release/app.exe" "$stage/FF14 World Watch.exe"
+          Copy-Item "target/${{ matrix.target }}/release/ff14-world-crawler.exe" "$stage/ff14-world-crawler.exe"
+          Compress-Archive -Path "$stage/*" -DestinationPath "$out/FF14-World-Watch-${version}-${{ matrix.label }}-portable.zip"
+          # Standalone CLI
+          Copy-Item "target/${{ matrix.target }}/release/ff14-world-crawler.exe" "$out/ff14-world-crawler-${{ matrix.label }}.exe"
+
+      - name: Collect artifacts (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUNDLE="target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist
+          # DMG installer
+          for f in "$BUNDLE"/dmg/*.dmg; do
+            [ -f "$f" ] && cp "$f" "dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}.dmg"
+          done
+          # Portable zip (.app bundle)
+          cd "$BUNDLE/macos"
+          zip -ry "$GITHUB_WORKSPACE/dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}-portable.zip" "FF14 World Watch.app"
+          cd "$GITHUB_WORKSPACE"
+          # Standalone CLI
+          cp "target/${{ matrix.target }}/release/ff14-world-crawler" "dist/ff14-world-crawler-${{ matrix.label }}"
+
+      - name: Collect artifacts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          BUNDLE="target/${{ matrix.target }}/release/bundle"
+          mkdir -p dist
+          # AppImage / deb / rpm
+          for f in "$BUNDLE"/appimage/*.AppImage; do
+            [ -f "$f" ] && cp "$f" "dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}.AppImage"
+          done
+          for f in "$BUNDLE"/deb/*.deb; do
+            [ -f "$f" ] && cp "$f" "dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}.deb"
+          done
+          for f in "$BUNDLE"/rpm/*.rpm; do
+            [ -f "$f" ] && cp "$f" "dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}.rpm"
+          done
+          # Portable zip
+          mkdir -p portable
+          cp "target/${{ matrix.target }}/release/app" "portable/ff14-world-watch"
+          cd portable && zip -ry "$GITHUB_WORKSPACE/dist/FF14-World-Watch-${VERSION}-${{ matrix.label }}-portable.zip" . && cd ..
+          # Standalone CLI
+          cp "target/${{ matrix.target }}/release/ff14-world-crawler" "dist/ff14-world-crawler-${{ matrix.label }}"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ matrix.label }}
+          path: dist/*
+          retention-days: 14
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artifacts
+        run: find artifacts -type f | head -50
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true
+          draft: true

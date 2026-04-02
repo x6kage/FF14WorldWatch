@@ -1,0 +1,17 @@
+---
+description: Git commit workflow - always run checks before committing
+alwaysApply: true
+---
+
+# Git Commit Workflow
+
+Before any git commit or amend:
+
+1. Run `bun run check:write` in the `desktop/` directory (auto-fix + full lint/typecheck/build)
+2. Confirm all checks pass
+3. Stage changes with `git add -A`
+4. Commit (or amend) via WSL
+5. **Stop after commit** — do NOT push or create tags without explicit user approval
+
+All git operations (commit, tag, push) must be done via WSL.
+Never push to origin without the user saying to do so.

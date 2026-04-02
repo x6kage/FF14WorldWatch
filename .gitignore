@@ -1,0 +1,21 @@
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Logs / local
+*.log
+nohup.out
+
+# Rust
+target/
+
+# Tauri / desktop
+desktop/node_modules/
+desktop/dist/
+desktop/package-lock.json
+
+# Local watch selection (optional; copy from FF14WorldWatch.json.example)
+FF14WorldWatch.json
